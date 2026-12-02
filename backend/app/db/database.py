@@ -102,6 +102,7 @@ async def init_db() -> None:
         await _ensure_column(conn, "repositories", "webhook_secret", "VARCHAR(64)")
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_repositories_org_id ON repositories (org_id)"))
         _user_columns = {
+            # --- billing / usage ---
             "plan": "VARCHAR(20)",
             "subscription_status": "VARCHAR(20)",
             "current_period_end": "DATETIME",
@@ -111,6 +112,21 @@ async def init_db() -> None:
             "fixes_used": "INTEGER",
             "verifications_used": "INTEGER",
             "website_audits_used": "INTEGER",
+            # --- onboarding ---
+            "onboarding_completed_at": "DATETIME",
+            # --- account security (docs/AUTH.md) ---
+            # Databases created before these columns existed would otherwise
+            # fail every auth query with "no such column", because
+            # ``create_all`` skips tables that already exist.
+            "status": "VARCHAR(30)",
+            "email_verified_at": "DATETIME",
+            "failed_login_count": "INTEGER",
+            "locked_until": "DATETIME",
+            "token_version": "INTEGER",
+            "verification_token_hash": "VARCHAR(64)",
+            "verification_expires_at": "DATETIME",
+            "password_reset_token_hash": "VARCHAR(64)",
+            "password_reset_expires_at": "DATETIME",
         }
         for column, ddl in _user_columns.items():
             await _ensure_column(conn, "users", column, ddl)
@@ -120,6 +136,12 @@ async def init_db() -> None:
         await conn.execute(text("UPDATE users SET fixes_used = 0 WHERE fixes_used IS NULL"))
         await conn.execute(text("UPDATE users SET verifications_used = 0 WHERE verifications_used IS NULL"))
         await conn.execute(text("UPDATE users SET website_audits_used = 0 WHERE website_audits_used IS NULL"))
+        # Account-security defaults for rows created before those columns
+        # existed. ``status`` must be a real value: authentication filters on it,
+        # so a NULL would lock every pre-existing account out.
+        await conn.execute(text("UPDATE users SET status = 'active' WHERE status IS NULL"))
+        await conn.execute(text("UPDATE users SET failed_login_count = 0 WHERE failed_login_count IS NULL"))
+        await conn.execute(text("UPDATE users SET token_version = 0 WHERE token_version IS NULL"))
         # Composite indexes defined on the ORM models only apply to tables
         # *created* after this change; existing deployments get them here so a
         # hot-path query never falls back to per-row index hops. Statements are

@@ -393,7 +393,7 @@ class FallbackProvider:
 # name to (api_key setting, base_url setting, default model).
 _OPENAI_COMPATIBLE_GATEWAYS: dict[str, tuple[str, str, str]] = {
     "openrouter": ("openrouter_api_key", "openrouter_base_url", "openai/gpt-4o-mini"),
-    "nvidia": ("nvidia_api_key", "nvidia_base_url", "openai/gpt-oss-20b"),
+    "nvidia": ("nvidia_api_key", "nvidia_base_url", "nvidia/nemotron-3.5-lightning-30b-a3b"),
 }
 
 # ``REPOVERIX_LLM_MODEL`` ships with this default. While it is untouched the

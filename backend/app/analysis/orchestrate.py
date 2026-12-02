@@ -119,6 +119,7 @@ class StageContext:
         self.candidates: list[Candidate] = []
         self.specs: list[FindingSpec] = []
         self.rejected: list[dict[str, Any]] = []
+        self.warnings: list[str] = []
         self.stage_timing: dict[str, dict[str, str]] = {}
         self.tool_runs: list[dict[str, Any]] = []
 
@@ -241,6 +242,10 @@ async def _execute_pipeline(db: AsyncSession, ctx: StageContext) -> None:
 
     # stage 5: LLM reasoning
     if ctx.llm_expected():
+        # ``llm_only`` has no static findings to fall back on, so an LLM outage
+        # is a failed scan rather than a degraded one. Hybrid modes keep their
+        # static findings and only record warnings.
+        llm_essential = ctx.configuration == ScanConfiguration.llm_only
         provider = build_llm_provider(settings)
         ctx.llm_provider = provider
         if provider is None:
@@ -250,6 +255,7 @@ async def _execute_pipeline(db: AsyncSession, ctx: StageContext) -> None:
                 AnalysisStage.llm_reasoning,
                 settings.llm_provider,
                 lambda: _llm_unconfigured_stage(ctx),
+                essential=llm_essential,
             )
         else:
             await _run_stage(
@@ -258,6 +264,7 @@ async def _execute_pipeline(db: AsyncSession, ctx: StageContext) -> None:
                 AnalysisStage.llm_reasoning,
                 provider_label(provider),
                 lambda: _llm_reasoning_stage(ctx),
+                essential=llm_essential,
             )
         _check_cancelled(ctx)
 
@@ -676,6 +683,14 @@ async def _llm_candidate_review(ctx: StageContext) -> dict[str, Any]:
             }
         )
 
+    if failures:
+        # Hybrid modes keep their static findings, so a partial LLM outage is a
+        # degraded result rather than a failed scan - but it must be visible.
+        ctx.warnings.append(
+            f"LLM candidate review failed for {len(failures)}/{len(ctx.candidates[:max_candidates])} "
+            f"candidate(s): {failures[0].get('error', '')[:200]}"
+        )
+
     return {
         "mode": "candidate_review",
         "candidates_assessed": len(assessments),
@@ -711,6 +726,22 @@ async def _llm_repo_review(ctx: StageContext) -> dict[str, Any]:
         items = data.get("findings") or []
         if isinstance(items, list):
             claims.extend(items)
+
+    # ``llm_only`` has no other finding source, so a total provider outage must
+    # fail the scan instead of reporting a clean repository.
+    if failures and not claims:
+        ctx.rejected.append({"reason": "llm review failed for every unit"})
+        raise AnalysisError(
+            f"LLM review failed for all {len(failures)} review unit(s): "
+            f"{str(failures[-1].get('error', ''))[:300]}",
+            code="llm_unavailable",
+        )
+    if failures:
+        ctx.warnings.append(
+            f"LLM review failed for {len(failures)}/{len(units)} review unit(s): "
+            f"{str(failures[0].get('error', ''))[:200]}"
+        )
+
     # de-duplicate overlapping claims keep highest confidence
     best: dict[tuple[str, int], dict[str, Any]] = {}
     for claim in claims:
@@ -936,5 +967,5 @@ def _build_summary(ctx: StageContext) -> dict[str, Any]:
             "repository_commit": ctx.manifest.git_commit if ctx.manifest else None,
             "timestamp_utc": datetime.now(UTC).isoformat(),
         },
-        "warnings": manifest.warnings if manifest else [],
+        "warnings": (list(manifest.warnings) if manifest else []) + list(ctx.warnings),
     }
