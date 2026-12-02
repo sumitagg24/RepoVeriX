@@ -509,7 +509,12 @@ def build_llm_provider(settings: Any) -> LLMProvider | None:
 def provider_label(provider: LLMProvider | None) -> str:
     if provider is None:
         return "unconfigured"
-    return f"{provider.name}/{provider.model}"
+    # Gateway models are already namespaced ("nvidia/nemotron-..."), so avoid
+    # rendering a doubled prefix like "nvidia/nvidia/nemotron-...".
+    name, model = provider.name, provider.model
+    if model.startswith(f"{name}/"):
+        return model
+    return f"{name}/{model}"
 
 
 async def complete_json(

@@ -36,14 +36,25 @@ _ensure_sqlite_parent_dir(settings.database_url)
 # (``pool_pre_ping``) and recycled well before server-side idle timeouts.
 # Without this, the first request after an idle period fails with
 # "connection is closed".
+_is_sqlite = settings.database_url.startswith("sqlite")
+
+_engine_kwargs: dict = {
+    "echo": settings.debug,
+    "pool_pre_ping": True,
+    "pool_recycle": 280,
+}
+# SQLite (aiosqlite) uses NullPool and rejects pool_size / max_overflow /
+# pool_timeout. Only managed databases (Postgres, Neon, ...) need them.
+if not _is_sqlite:
+    _engine_kwargs.update(
+        pool_size=5,
+        max_overflow=10,
+        pool_timeout=30,
+    )
+
 engine = create_async_engine(
     settings.database_url,
-    echo=settings.debug,
-    pool_pre_ping=True,
-    pool_recycle=280,
-    pool_size=5,
-    max_overflow=10,
-    pool_timeout=30,
+    **_engine_kwargs,
 )
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
